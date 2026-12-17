@@ -4,13 +4,34 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { BrowserWindow, dialog, IpcMainInvokeEvent, OpenDialogOptions } from "electron";
-import { statSync } from "fs";
-import { basename } from "path";
+import { app, BrowserWindow, dialog, IpcMainInvokeEvent, OpenDialogOptions } from "electron";
+import { readFileSync, statSync, writeFileSync } from "fs";
+import { basename, join } from "path";
 
 import { postFile } from "./upload";
 
 const LITTERBOX_MAX_SIZE = 1024 ** 3; // Au-delà : temp.sh (4 Go max, gardé 3 jours)
+
+// Gofile demande de réutiliser son compte invité plutôt que d'en créer un à chaque envoi
+const gofileTokenFile = () => join(app.getPath("userData"), "omni-gofile-token.txt");
+function readGofileToken() {
+    try {
+        return readFileSync(gofileTokenFile(), "utf8").trim();
+    } catch {
+        return "";
+    }
+}
+
+function gofileLink(text: string) {
+    try {
+        const { status, data } = JSON.parse(text);
+        if (status !== "ok" || typeof data?.downloadPage !== "string") return undefined;
+        if (typeof data.guestToken === "string") writeFileSync(gofileTokenFile(), data.guestToken);
+        return data.downloadPage as string;
+    } catch {
+        return undefined;
+    }
+}
 const ALLOWED_TIMES = new Set(["1h", "12h", "24h", "72h"]);
 
 // Choisi ici et gardé ici : le renderer ne peut pas demander l'envoi d'un autre fichier du PC
@@ -46,32 +67,31 @@ export async function uploadPickedFile(_: IpcMainInvokeEvent, time: string): Pro
     const { size } = statSync(path);
     const { signal } = uploadAbort = new AbortController();
     const onProgress = (sent: number) => uploadProgress = sent / size;
-    const toTempSh = () => {
-        uploadProgress = 0;
-        return postFile("https://temp.sh/upload", {}, "file", path, name, onProgress, signal);
+
+    const litterbox = () => postFile("https://litterbox.catbox.moe/resources/internals/api.php", {
+        reqtype: "fileupload",
+        time: ALLOWED_TIMES.has(time) ? time : "72h"
+    }, "fileToUpload", path, name, onProgress, signal);
+    const tempSh = () => postFile("https://temp.sh/upload", {}, "file", path, name, onProgress, signal);
+    // Sans folderId : un nouveau dossier par envoi, sinon le lien montrerait aussi les fichiers précédents
+    const gofile = () => {
+        const token = readGofileToken();
+        return postFile("https://upload.gofile.io/uploadfile", token ? { token } : {}, "file", path, name, onProgress, signal, gofileLink);
     };
 
-    try {
-        if (size > LITTERBOX_MAX_SIZE) return await toTempSh();
-
+    // Chacun prend le relais si le précédent refuse
+    const hosts = size > LITTERBOX_MAX_SIZE ? [tempSh, gofile] : [litterbox, tempSh, gofile];
+    const errors: string[] = [];
+    for (const host of hosts) {
         uploadProgress = 0;
         try {
-            return await postFile("https://litterbox.catbox.moe/resources/internals/api.php", {
-                reqtype: "fileupload",
-                time: ALLOWED_TIMES.has(time) ? time : "72h"
-            }, "fileToUpload", path, name, onProgress, signal);
-        } catch (litterboxError) {
-            if (signal.aborted) throw litterboxError;
-            try {
-                return await toTempSh();
-            } catch (tempShError) {
-                throw new Error(`${(litterboxError as Error).message} / ${(tempShError as Error).message}`);
-            }
+            return await host();
+        } catch (e) {
+            if (signal.aborted) return null;
+            errors.push((e as Error).message);
         }
-    } catch (e) {
-        if (signal.aborted) return null;
-        throw e;
     }
+    throw new Error(errors.join(" / "));
 }
 
 export async function resolveTenorUrl(_: IpcMainInvokeEvent, url: string): Promise<string> {
