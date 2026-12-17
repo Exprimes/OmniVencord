@@ -1,33 +1,31 @@
 name: Sync Vencord upstream
-# Récupère chaque jour les nouveautés de Vendicated/Vencord, puis relance le build
+# Récupère chaque jour les nouveautés de Vendicated/Vencord, ce qui relance le build
 # pour que tout le monde les reçoive via le bouton "Mettre à jour" de Vencord.
 on:
     schedule:
         - cron: "0 5 * * *"
     workflow_dispatch:
-permissions:
-    contents: write
-    actions: write
+permissions: {}
 
 jobs:
     Sync:
         runs-on: ubuntu-latest
 
         steps:
-            # shortcut: GITHUB_TOKEN ne peut pas modifier .github/workflows ; si Vencord change ses workflows
-            # ou en cas de conflit, ce job échoue (mail GitHub) -> fusionner à la main en local. Ne jamais utiliser "Discard commits" de "Sync fork".
-            - name: Merge Vendicated/Vencord into main
-              id: sync
-              run: |
-                  res=$(gh api -X POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main)
-                  echo "$res"
-                  echo "merged=$(echo "$res" | jq -r '.merge_type != "none"')" >> "$GITHUB_OUTPUT"
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # SYNC_TOKEN : clé GitHub limitée à ce dépôt (Contents + Workflows en écriture). GITHUB_TOKEN ne peut pas
+            # modifier .github/workflows. Le push fait avec cette clé déclenche build.yml tout seul.
+            # shortcut: en cas de conflit ou de clé expirée, ce job échoue (mail GitHub) -> fusionner à la main
+            # ou renouveler la clé. Ne jamais utiliser "Discard commits" de "Sync fork".
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  token: ${{ secrets.SYNC_TOKEN }}
+                  fetch-depth: 0
 
-            # Un push fait avec GITHUB_TOKEN ne déclenche pas build.yml, on le lance nous-mêmes
-            - name: Rebuild
-              if: steps.sync.outputs.merged == 'true'
-              run: gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref main
-              env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            - name: Merge Vendicated/Vencord into main
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git fetch https://github.com/Vendicated/Vencord.git main
+                  git merge -m "Merge branch 'Vendicated:main' into main" FETCH_HEAD
+                  git push origin HEAD:main
