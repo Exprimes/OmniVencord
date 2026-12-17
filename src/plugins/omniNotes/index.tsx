@@ -70,11 +70,18 @@ function NotePanel({ user }: { user: User; }) {
         const popout = anchorRef.current?.closest<HTMLElement>('[class*="userPopoutOuter_"], [role="dialog"]');
         if (!popout) return;
 
-        const r = popout.getBoundingClientRect();
-        setSpace({ left: r.left >= GAP + PANEL_WIDTH, right: r.right + GAP + PANEL_WIDTH <= window.innerWidth });
         popout.style.overflow = "visible"; // Le panneau dépasse du popup
         if (getComputedStyle(popout).position === "static") popout.style.position = "relative";
         setHost(popout);
+
+        const measure = () => {
+            const r = popout.getBoundingClientRect();
+            setSpace({ left: r.left >= GAP + PANEL_WIDTH, right: r.right + GAP + PANEL_WIDTH <= window.innerWidth });
+        };
+        measure();
+        // Discord place le popup juste après son apparition : on remesure une fois qu'il est à sa vraie place
+        const timer = setTimeout(measure, 300);
+        return () => clearTimeout(timer);
     }, []);
 
     function flush() {
