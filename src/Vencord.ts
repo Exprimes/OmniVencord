@@ -105,7 +105,8 @@ async function syncSettings() {
 let notifiedForUpdatesThisSession = false;
 
 async function runUpdateCheck() {
-    if (IS_UPDATER_DISABLED) return;
+    // Déjà prévenu : inutile de retélécharger la même version toutes les 30 minutes
+    if (IS_UPDATER_DISABLED || notifiedForUpdatesThisSession) return;
 
     const notify = (data: NotificationData) => {
         if (notifiedForUpdatesThisSession) return;
@@ -126,8 +127,8 @@ async function runUpdateCheck() {
             await update();
             if (Settings.autoUpdateNotification) {
                 notify({
-                    title: "Vencord has been updated!",
-                    body: "Click here to restart",
+                    title: "Mise à jour Omni installée !",
+                    body: "Clique ici pour redémarrer Discord et avoir les nouveautés.",
                     onClick: relaunch
                 });
             }
@@ -135,8 +136,8 @@ async function runUpdateCheck() {
         }
 
         notify({
-            title: "A Vencord update is available!",
-            body: "Click here to view the update",
+            title: "Une mise à jour Omni est disponible !",
+            body: "Clique ici pour la voir et l'installer.",
             onClick: () => openSettingsTabModal(UpdaterTab!)
         });
     } catch (err) {
@@ -153,8 +154,8 @@ async function init() {
     if (!IS_WEB && !IS_UPDATER_DISABLED) {
         runUpdateCheck();
 
-        // this tends to get really annoying, so only do this if the user has auto-update without notification enabled
-        if (Settings.autoUpdate && !Settings.autoUpdateNotification) {
+        // Discord reste souvent ouvert des jours : on revérifie aussi pour la version distribuée, avec une seule notification
+        if (IS_STANDALONE || (Settings.autoUpdate && !Settings.autoUpdateNotification)) {
             setInterval(runUpdateCheck, 1000 * 60 * 30); // 30 minutes
         }
     }
