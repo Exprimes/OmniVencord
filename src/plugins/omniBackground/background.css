@@ -10,11 +10,10 @@
 body::before {
     content: "" !important;
     position: fixed !important;
-    top: 0 !important;
-    left: 0 !important;
-    width: 100vw !important;
-    height: 100vh !important;
-    background: var(--omni-bg-url) center center / cover no-repeat fixed !important;
+    /* Dépasse de l'écran quand il y a du flou, sinon les bords deviennent transparents */
+    inset: calc(var(--omni-bg-blur, 0px) * -2) !important;
+    background: var(--omni-bg-url) center center / cover no-repeat !important;
+    filter: var(--omni-bg-filter, none) !important;
     z-index: -1 !important;
     pointer-events: none !important;
 }
@@ -36,14 +35,17 @@ body [class*="layers_"] > [class*="layer_"]:first-child .theme-light {
     --background-tertiary: transparent !important;
 }
 
-/* Conteneurs racines transparents */
+/* Conteneurs racines transparents. Les bulles de notification ont aussi une classe base_ : elles gardent leur couleur */
 body,
 body #app-mount,
 body #app-mount [class*="app_"],
 body #app-mount [class*="app_"] > [class*="bg_"],
 body #app-mount [class*="layers_"],
 body [class*="layers_"] > [class*="layer_"]:first-child,
-body [class*="layers_"] > [class*="layer_"]:first-child [class*="base_"] {
+body
+    [class*="layers_"]
+    > [class*="layer_"]:first-child
+    [class*="base_"]:not([class*="Badge_"], [class*="baseShape"]) {
     background: transparent !important;
 }
 
