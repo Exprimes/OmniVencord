@@ -44,6 +44,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import { badgeIcon, BADGES } from "./badges";
 import { BigUploadIcon, makeBigUploadButton } from "./BigUploadButton";
+import { makeEmojiStrip } from "./emojiStrip";
 import neonStyle from "./neon.css?managed";
 import { decodeOmniProfile, encodeOmniProfile, isShareable, OmniProfile } from "./omniProfile";
 
@@ -1164,15 +1165,10 @@ export default definePlugin({
 
     // Discord envoie lui-même les fichiers de attachmentsToUpload avec le message, le texte de la barre est donc bien vidé
     async moveLinksToAttachments(channelId: string, messageObj: { content: string; }, options: object, links: { url: string; name: string; }[]) {
-        const files = await Promise.all(links.map(async ({ url, name }) => {
-            const res = await fetch(url);
-            if (!res.ok) throw new Error(`${url} : HTTP ${res.status}`);
-            const blob = await res.blob();
-            return new File([blob], `${name.replace(/\W/g, "_")}.${new URL(url).pathname.split(".").pop()}`, { type: blob.type });
-        }));
+        const file = await makeEmojiStrip(links);
 
         Object.assign(options, {
-            attachmentsToUpload: files.map(file => new CloudUpload({ file, isThumbnail: false, platform: CloudUploadPlatform.WEB }, channelId))
+            attachmentsToUpload: [new CloudUpload({ file, isThumbnail: false, platform: CloudUploadPlatform.WEB }, channelId)]
         });
         for (const { url } of links) messageObj.content = messageObj.content.replace(url, "");
         messageObj.content = messageObj.content.trim();
