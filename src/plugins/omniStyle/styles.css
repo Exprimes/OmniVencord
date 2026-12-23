@@ -1,0 +1,56 @@
+.omni-style {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.omni-style-preview {
+    padding: 24px 16px;
+    border-radius: 8px;
+    background: var(--background-base-low, #1e1f22);
+    font-size: 24px;
+    font-weight: 700;
+}
+
+.omni-style-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+}
+
+.omni-style-choice {
+    padding: 10px 8px;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: var(--background-base-low, #1e1f22);
+    color: var(--text-default, #dbdee1);
+    font-size: 16px;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.omni-style-choice[aria-pressed="true"] {
+    border-color: var(--brand-500, #5865f2);
+}
+
+.omni-style-choice small {
+    display: block;
+    margin-top: 4px;
+    color: var(--text-muted, #949ba4);
+    font-size: 12px;
+}
+
+.omni-style-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.omni-style-row input[type="color"] {
+    width: 48px;
+    height: 32px;
+    border: none;
+    background: none;
+    cursor: pointer;
+}
