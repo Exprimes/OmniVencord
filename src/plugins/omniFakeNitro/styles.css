@@ -50,3 +50,93 @@
     font-weight: 600;
     white-space: nowrap;
 }
+
+/* Avatar, bannière et badges (réglages du plugin) */
+.omni-card-preview {
+    width: 300px;
+    padding-bottom: 12px;
+    border-radius: 8px;
+    background: var(--background-base-low, #1e1f22);
+    color: var(--text-default, #dbdee1);
+    overflow: hidden;
+}
+
+.omni-card-banner {
+    display: block;
+    width: 300px;
+    height: 106px;
+    background: var(--brand-500, #5865f2);
+    object-fit: cover;
+}
+
+.omni-card-avatar {
+    display: block;
+    width: 80px;
+    height: 80px;
+    margin: -44px 0 4px 12px;
+    border: 4px solid var(--background-base-low, #1e1f22);
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.omni-card-preview strong {
+    margin-left: 16px;
+}
+
+.omni-image-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+    color: var(--text-default, #dbdee1);
+}
+
+.omni-image-row > :first-child {
+    width: 72px;
+}
+
+.omni-image-row input {
+    width: 320px;
+    padding: 8px;
+    border: 1px solid var(--border-subtle, #3f4147);
+    border-radius: 8px;
+    background: var(--background-base-low, #1e1f22);
+    color: inherit;
+}
+
+.omni-share summary {
+    color: var(--text-default, #dbdee1);
+    cursor: pointer;
+}
+
+.omni-badge-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.omni-badge-grid button,
+.omni-badge-fixed {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    padding: 8px;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: var(--background-base-low, #1e1f22);
+}
+
+.omni-badge-grid button {
+    cursor: pointer;
+}
+
+.omni-badge-grid button img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.omni-badge-grid button[aria-pressed="true"],
+.omni-badge-fixed {
+    border-color: var(--brand-500, #5865f2);
+}

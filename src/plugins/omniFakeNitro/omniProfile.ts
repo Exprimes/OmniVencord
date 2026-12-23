@@ -4,17 +4,18 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-// Profil Omni partagé : avatar, bannière et couleur d'aura cachés dans la bio en caractères invisibles
-// (même technique que FakeProfileThemes : chaque caractère ASCII est décalé dans le bloc Unicode U+E0000).
+// Profil Omni partagé (avatar, bannière, couleur d'aura et badges) sous forme de code, en ligne ou caché dans la bio
 
 export interface OmniProfile {
     avatar?: string;
     banner?: string;
     color: string;
+    /** Un caractère par badge, voir badges.ts */
+    badges?: string;
 }
 
 // Hébergeurs autorisés par défaut dans Vencord : les autres utilisateurs verront l'image sans rien autoriser
-export const SHARED_HOSTS = ["files.catbox.moe", "i.imgur.com", "i.ibb.co", "cdn.discordapp.com", "media.discordapp.net"];
+export const SHARED_HOSTS = ["files.catbox.moe", "pomf2.lain.la", "i.imgur.com", "i.ibb.co", "cdn.discordapp.com", "media.discordapp.net"];
 
 // Le lien finit dans un src d'image ou un url() CSS chez les autres : caractères sûrs uniquement
 const SAFE_URL = /^https:\/\/[\w.\-~/?=&%+#:]+$/;
@@ -37,25 +38,15 @@ function expand(s: string) {
     return isShareable(url) ? url : undefined;
 }
 
-const toInvisible = (s: string) => Array.from(s, c => String.fromCodePoint(c.codePointAt(0)! + 0xe0000)).join("");
-
-export function encodeOmniProfile({ avatar, banner, color }: OmniProfile) {
-    return toInvisible(`[omni:${shorten(avatar)}|${shorten(banner)}|${color.replace("#", "").toLowerCase()}]`);
+export function encodeOmniProfile({ avatar, banner, color, badges }: OmniProfile) {
+    return `[omni:${shorten(avatar)}|${shorten(banner)}|${color.replace("#", "").toLowerCase()}]${badges ? `[badges:${badges}]` : ""}`;
 }
 
 const DecodeRegex = /\[omni:([^|\]]*)\|([^|\]]*)\|([0-9a-fA-F]{6})\]/;
 
-export function decodeOmniProfile(bio?: string | null): OmniProfile | null {
-    if (!bio) return null;
-
-    let ascii = "";
-    for (const ch of bio) {
-        const cp = ch.codePointAt(0)!;
-        if (cp >= 0xe0020 && cp <= 0xe007e) ascii += String.fromCodePoint(cp - 0xe0000);
-    }
-
-    const m = ascii.match(DecodeRegex);
+export function decodeOmniProfile(code: string): OmniProfile | null {
+    const m = code.match(DecodeRegex);
     if (!m) return null;
 
-    return { avatar: expand(m[1]), banner: expand(m[2]), color: "#" + m[3].toLowerCase() };
+    return { avatar: expand(m[1]), banner: expand(m[2]), color: "#" + m[3].toLowerCase(), badges: code.match(/\[badges:([0-9a-z]+)\]/)?.[1] };
 }

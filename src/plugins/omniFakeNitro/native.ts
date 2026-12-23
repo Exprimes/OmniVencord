@@ -6,7 +6,7 @@
 
 import { app, BrowserWindow, dialog, IpcMainInvokeEvent, OpenDialogOptions } from "electron";
 import { readFileSync, statSync, writeFileSync } from "fs";
-import { basename, join } from "path";
+import { basename, extname, join } from "path";
 
 import { postFile } from "./upload";
 
@@ -45,6 +45,40 @@ export async function pickBigFile(event: IpcMainInvokeEvent) {
 
     pickedPath = filePaths[0];
     return { name: basename(pickedPath), size: statSync(pickedPath).size };
+}
+
+const IMAGE_MAX_MB = 20;
+
+function pomfLink(text: string): string | undefined {
+    try {
+        return JSON.parse(text).files[0].url;
+    } catch {
+        return undefined;
+    }
+}
+
+// Envoie une image choisie par l'utilisateur sur un site qui la garde sans limite de durée. Renvoie null si rien n'est choisi
+export async function uploadProfileImage(event: IpcMainInvokeEvent): Promise<string | null> {
+    const options: OpenDialogOptions = {
+        properties: ["openFile"],
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp"] }]
+    };
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const { canceled, filePaths: [path] } = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+    if (canceled || !path) return null;
+
+    if (statSync(path).size > IMAGE_MAX_MB * 1024 ** 2) throw new Error(`Image trop lourde (${IMAGE_MAX_MB} Mo maximum).`);
+    // Nom neutre : celui du fichier sur le PC n'a pas à être envoyé
+    const name = "image" + extname(path).toLowerCase();
+    try {
+        return await postFile("https://catbox.moe/user/api.php", { reqtype: "fileupload" }, "fileToUpload", path, name, undefined, AbortSignal.timeout(60_000));
+    } catch (catboxError) {
+        try {
+            return await postFile("https://pomf2.lain.la/upload.php", {}, "files[]", path, name, undefined, AbortSignal.timeout(60_000), pomfLink);
+        } catch (pomfError) {
+            throw new Error(`${(catboxError as Error).message} / ${(pomfError as Error).message}`);
+        }
+    }
 }
 
 let uploadProgress = 0;

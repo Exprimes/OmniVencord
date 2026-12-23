@@ -26,6 +26,8 @@ import { disableStyle, enableStyle } from "@api/Styles";
 import { Button } from "@components/Button";
 import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
+import { hide, readHidden } from "@plugins/omniStyle/code";
+import { getOnlineCode, OnlineShare, startOnline, stopOnline } from "@plugins/omniStyle/online";
 import { ApngBlendOp, ApngDisposeOp, parseAPNG } from "@utils/apng";
 import { Devs } from "@utils/constants";
 import { copyWithToast, fetchUserProfile, getCurrentGuild } from "@utils/discord";
@@ -35,11 +37,12 @@ import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import type { CloudUpload as TCloudUpload, Emoji, Message, RenderModalProps, Sticker } from "@vencord/discord-types";
 import { CloudUploadPlatform, StickerFormatType } from "@vencord/discord-types/enums";
 import { findByCodeLazy, findByPropsLazy, findLazy, proxyLazyWebpack } from "@webpack";
-import { ChannelStore, ConfirmModal, DraftType, EmojiStore, FluxDispatcher, GuildMemberStore, GuildStore, IconUtils, openModal, PermissionsBits, PermissionStore, showToast, StickersStore, Tooltip, UploadHandler, UserProfileStore, UserSettingsActionCreators, UserSettingsProtoStore, UserStore } from "@webpack/common";
+import { ChannelStore, ConfirmModal, DraftType, EmojiStore, FluxDispatcher, GuildMemberStore, GuildStore, IconUtils, openModal, PermissionsBits, PermissionStore, showToast, StickersStore, Tooltip, UploadHandler, UserProfileStore, UserSettingsActionCreators, UserSettingsProtoStore, UserStore, useState } from "@webpack/common";
 import omniLogo from "file://omni_logo.webp?base64";
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import type { ReactElement, ReactNode } from "react";
 
+import { badgeIcon, BADGES } from "./badges";
 import { BigUploadIcon, makeBigUploadButton } from "./BigUploadButton";
 import neonStyle from "./neon.css?managed";
 import { decodeOmniProfile, encodeOmniProfile, isShareable, OmniProfile } from "./omniProfile";
@@ -126,18 +129,19 @@ function findCustomEmojiByName(emojiName: string): any {
 let rawGetProfile: ((userId: string) => any) | null = null;
 const getRawProfile = (userId: string) => (rawGetProfile ?? UserProfileStore.getUserProfile).call(UserProfileStore, userId);
 
-const omniProfileCache = new Map<string, { bio: string; data: OmniProfile | null; }>();
+const omniProfileCache = new Map<string, { source: string; data: OmniProfile | null; }>();
 
-// Profil Omni d'un autre utilisateur, lu dans sa bio (null s'il n'a pas mis de code ou si son profil n'est pas chargé)
+// Profil Omni d'un autre utilisateur, lu en ligne ou dans sa bio (null s'il ne partage rien)
 function othersOmniProfile(userId: string): OmniProfile | null {
-    const bio: string | undefined = getRawProfile(userId)?.bio;
-    if (!bio) return null;
+    const online = getOnlineCode(userId, "profile");
+    const source: string | undefined = online || getRawProfile(userId)?.bio;
+    if (!source) return null;
 
     const cached = omniProfileCache.get(userId);
-    if (cached?.bio === bio) return cached.data;
+    if (cached?.source === source) return cached.data;
 
-    const data = decodeOmniProfile(bio);
-    omniProfileCache.set(userId, { bio, data });
+    const data = decodeOmniProfile(online || readHidden(source));
+    omniProfileCache.set(userId, { source, data });
     return data;
 }
 
@@ -157,7 +161,7 @@ const omniBadge: ProfileBadge = {
     id: "omni-vip-badge",
     description: "Soutien Omni",
     position: BadgePosition.START,
-    shouldShow: ({ userId }) => isMe(userId) ? settings.store.enableOmniBadge : othersOmniProfile(userId) != null,
+    shouldShow: ({ userId }) => isMe(userId) || othersOmniProfile(userId) != null,
     component: ({ userId }) => (
         <Tooltip text="Soutien Omni">
             {tooltipProps => (
@@ -179,6 +183,20 @@ const omniBadge: ProfileBadge = {
             )}
         </Tooltip>
     )
+};
+
+const chosenBadges: ProfileBadge = {
+    id: "omni-chosen-badges",
+    position: BadgePosition.START,
+    getBadges: ({ userId }) => {
+        const codes = isMe(userId) ? settings.store.badges : othersOmniProfile(userId)?.badges;
+        if (!codes) return [];
+        return BADGES.filter(([code]) => codes.includes(code)).map(([code, description, hash]) => ({
+            id: `omni-badge-${code}`,
+            description,
+            iconSrc: badgeIcon(hash)
+        }));
+    }
 };
 
 const BINARY_READ_OPTIONS = findByPropsLazy("readerFactory");
@@ -244,6 +262,105 @@ function applyNeonColor() {
     document.head.append(neonColorStyle);
 }
 
+function ProfileImages() {
+    const s = settings.use(["customAvatarUrl", "customBannerUrl"]);
+    const [uploading, setUploading] = useState(false);
+    const user = UserStore.getCurrentUser();
+    const banner = cleanMediaUrl(s.customBannerUrl);
+
+    const save = (key: "customAvatarUrl" | "customBannerUrl", url: string) => {
+        settings.store[key] = url;
+        UserProfileStore.emitChange(); // Redessine le profil s'il est déjà affiché
+    };
+
+    async function upload(key: "customAvatarUrl" | "customBannerUrl") {
+        // Après une mise à jour sans redémarrage complet, Discord tourne encore avec l'ancien code natif
+        if (!Native.uploadProfileImage) {
+            showToast({ text: "Quitte complètement Discord (clic droit sur l'icône près de l'horloge) puis rouvre-le.", variant: "critical" });
+            return;
+        }
+
+        setUploading(true);
+        try {
+            const url = await Native.uploadProfileImage();
+            if (url) {
+                if (!isShareable(url)) throw new Error("Le site a renvoyé un lien inattendu.");
+                save(key, url);
+                showToast({ text: "Image mise en place !", variant: "success" });
+            }
+        } catch (e) {
+            logger.error("Envoi de l'image échoué", e);
+            const reason = (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+            showToast({ text: `Échec de l'envoi : ${reason}`, variant: "critical" });
+        }
+        setUploading(false);
+    }
+
+    async function setLink(key: "customAvatarUrl" | "customBannerUrl", link: string) {
+        save(key, link.trim());
+        if (!link.includes("tenor.com") || link.endsWith(".gif")) return;
+        const direct = await Native.resolveTenorUrl(link.trim()).catch(() => "");
+        if (direct.endsWith(".gif")) save(key, direct);
+    }
+
+    const images = [["customAvatarUrl", "Avatar"], ["customBannerUrl", "Bannière"]] as const;
+    return (
+        <div className="omni-share">
+            <Heading>Avatar et bannière</Heading>
+            <div className="omni-card-preview">
+                {banner ? <img className="omni-card-banner" src={banner} alt="Ta bannière" /> : <div className="omni-card-banner" />}
+                <img className="omni-card-avatar" src={cleanMediaUrl(s.customAvatarUrl) || user.getAvatarURL(undefined, 128)} alt="Ton avatar" />
+                <strong>{user.globalName ?? user.username}</strong>
+            </div>
+            {images.map(([key, label]) => (
+                <div key={key} className="omni-image-row">
+                    <strong>{label}</strong>
+                    <Button size="small" disabled={uploading} onClick={() => upload(key)}>
+                        {uploading ? "Patiente..." : "Choisir une image"}
+                    </Button>
+                    {s[key] && <Button size="small" variant="secondary" disabled={uploading} onClick={() => save(key, "")}>Retirer</Button>}
+                </div>
+            ))}
+            <Paragraph>
+                PNG, JPG, WebP ou GIF animé, 20 Mo maximum. L'image est envoyée sur catbox.moe (ou pomf.lain.la s'il est en panne) : elle devient publique et tu ne pourras pas l'effacer de là-bas.
+            </Paragraph>
+            <details>
+                <summary>J'ai déjà un lien</summary>
+                {images.map(([key, label]) => (
+                    <label key={key} className="omni-image-row">
+                        <span>{label}</span>
+                        {/* La clé remet le champ à jour quand le lien change ailleurs */}
+                        <input key={s[key]} type="url" defaultValue={s[key]} placeholder="https://files.catbox.moe/..." onBlur={e => e.currentTarget.value !== s[key] && setLink(key, e.currentTarget.value)} />
+                    </label>
+                ))}
+            </details>
+        </div>
+    );
+}
+
+function BadgePicker() {
+    const { badges } = settings.use(["badges"]);
+    const toggle = (code: string) => {
+        settings.store.badges = badges.includes(code) ? badges.replace(code, "") : badges + code;
+        UserProfileStore.emitChange();
+    };
+
+    return (
+        <div className="omni-share">
+            <Heading>Badges</Heading>
+            <Paragraph>Le badge Omni est mis automatiquement. Clique sur ceux que tu veux ajouter à ton profil.</Paragraph>
+            <div className="omni-badge-grid">
+                <img className="omni-badge-fixed" src={`data:image/webp;base64,${omniLogo}`} alt="Soutien Omni (toujours affiché)" title="Soutien Omni (toujours affiché)" />
+                {BADGES.map(([code, name, hash]) => (
+                    <button key={code} aria-pressed={badges.includes(code)} aria-label={name} title={name} onClick={() => toggle(code)}>
+                        <img src={badgeIcon(hash)} alt="" />
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function NeonColorPicker() {
     const { neonColor } = settings.use(["neonColor"]);
     return (
@@ -265,7 +382,7 @@ function NeonColorPicker() {
 }
 
 function ShareOmniProfile() {
-    const s = settings.use(["customAvatarUrl", "customBannerUrl", "neonColor"]);
+    const s = settings.use(["customAvatarUrl", "customBannerUrl", "neonColor", "badges"]);
     // Charge ta propre bio (sinon on ne peut pas dire si le code y est déjà)
     const [, , loading] = useAwaiter(() => fetchUserProfile(UserStore.getCurrentUser().id));
     if (loading) return null;
@@ -273,9 +390,9 @@ function ShareOmniProfile() {
     const avatar = cleanMediaUrl(s.customAvatarUrl);
     const banner = cleanMediaUrl(s.customBannerUrl);
     const color = /^#[0-9a-f]{6}$/i.test(s.neonColor) ? s.neonColor : DEFAULT_NEON_COLOR;
-    const code = encodeOmniProfile({ avatar, banner, color });
+    const code = encodeOmniProfile({ avatar, banner, color, badges: s.badges });
 
-    const inBio = decodeOmniProfile(getRawProfile(UserStore.getCurrentUser().id)?.bio);
+    const inBio = decodeOmniProfile(readHidden(getRawProfile(UserStore.getCurrentUser().id)?.bio ?? ""));
     const upToDate = inBio != null && encodeOmniProfile(inBio) === code;
     const notShared = [["avatar", avatar], ["bannière", banner]].filter(([, url]) => url && !isShareable(url)).map(([name]) => name);
 
@@ -283,20 +400,23 @@ function ShareOmniProfile() {
         <div className="omni-share">
             <Heading>Partager mon profil Omni</Heading>
             <Paragraph>
-                Les autres utilisateurs d'OmniFakeNitro verront ton avatar, ta bannière, ton badge et ton aura (avec ta couleur).
-                Copie le code invisible et colle-le n'importe où dans ta bio (Paramètres → Profils → À propos de moi).
-                Recopie-le après chaque changement d'avatar, de bannière ou de couleur.
+                Les autres utilisateurs d'OmniFakeNitro verront ton avatar, ta bannière, tes badges et ton aura (avec ta couleur).
+            </Paragraph>
+            <OnlineShare field="profile" code={code} />
+            <Paragraph>
+                <strong>Par la bio</strong> : copie le code invisible et colle-le n'importe où dans ta bio (Paramètres → Profils → À propos de moi).
+                Recopie-le après chaque changement d'avatar, de bannière, de badges ou de couleur.
             </Paragraph>
             <Paragraph className={upToDate ? "omni-share-ok" : "omni-share-warn"}>
                 {upToDate ? "✅ Ta bio contient ton code à jour." : inBio ? "⚠️ Le code de ta bio n'est plus à jour : recopie-le." : "⚠️ Ton code n'est pas encore dans ta bio."}
             </Paragraph>
             {notShared.length > 0 && (
                 <Paragraph className="omni-share-warn">
-                    ⚠️ Ton {notShared.join(" et ta ")} ne sera pas partagé(e) : héberge l'image sur files.catbox.moe (ou i.imgur.com) pour que les autres puissent la voir.
+                    ⚠️ Ton {notShared.join(" et ta ")} ne sera pas partagé(e) : remets l'image avec le bouton « Choisir une image » pour que les autres puissent la voir.
                 </Paragraph>
             )}
-            <Button size="small" onClick={() => copyWithToast(code, "Code copié ! Colle-le dans ta bio.")}>
-                Copier le code invisible ({[...code].length} caractères)
+            <Button size="small" onClick={() => copyWithToast(hide(code), "Code copié ! Colle-le dans ta bio.")}>
+                Copier le code invisible ({code.length} caractères)
             </Button>
         </div>
     );
@@ -370,62 +490,26 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         default: true
     },
-    useHyperLinks: {
-        displayName: "Utiliser des liens texte (Hyperliens)",
-        description: "DÉSACTIVÉ RECOMMANDÉ : Si activé, Discord affiche juste le nom du texte '[Dbd]' au lieu de l'image de l'emoji",
-        type: OptionType.BOOLEAN,
-        default: false
-    },
-    hyperLinkText: {
-        displayName: "Format du texte de lien",
-        description: "Texte affiché pour l'emoji (ex: {{NAME}} sera remplacé par le nom de l'emoji)",
-        type: OptionType.STRING,
-        default: "{{NAME}}"
-    },
-    disableEmbedPermissionCheck: {
-        displayName: "Ignorer la restriction des liens intégrés",
-        description: "Permet d'envoyer des emojis même dans les salons où les intégrations de liens sont bloquées",
-        type: OptionType.BOOLEAN,
-        default: false
-    },
     // ===== Exclusivités OmniFakeNitro =====
+    profileImages: {
+        type: OptionType.COMPONENT,
+        component: ProfileImages
+    },
     customBannerUrl: {
-        displayName: "Bannière personnalisée (Omni Studio)",
-        description: "Héberge ton image ou GIF sur catbox.moe, puis colle ici le lien files.catbox.moe/… (seuls les liens Catbox ou Imgur sont visibles par les autres utilisateurs d'OmniFakeNitro)",
-        type: OptionType.STRING,
-        default: "",
-        placeholder: "https://files.catbox.moe/...",
-        onChange(val: string) {
-            if (val?.includes("tenor.com") && !val.endsWith(".gif")) {
-                Native.resolveTenorUrl(val).then(direct => {
-                    if (direct && direct.endsWith(".gif")) {
-                        settings.store.customBannerUrl = direct;
-                    }
-                }).catch(() => {});
-            }
-        }
+        type: OptionType.CUSTOM,
+        default: ""
     },
     customAvatarUrl: {
-        displayName: "Avatar personnalisé (Omni Studio)",
-        description: "Héberge ton image ou GIF sur catbox.moe, puis colle ici le lien files.catbox.moe/… (seuls les liens Catbox ou Imgur sont visibles par les autres utilisateurs d'OmniFakeNitro)",
-        type: OptionType.STRING,
-        default: "",
-        placeholder: "https://files.catbox.moe/...",
-        onChange(val: string) {
-            if (val?.includes("tenor.com") && !val.endsWith(".gif")) {
-                Native.resolveTenorUrl(val).then(direct => {
-                    if (direct && direct.endsWith(".gif")) {
-                        settings.store.customAvatarUrl = direct;
-                    }
-                }).catch(() => {});
-            }
-        }
+        type: OptionType.CUSTOM,
+        default: ""
     },
-    enableOmniBadge: {
-        displayName: "Badge officiel Soutien Omni",
-        description: "Affiche le logo Omni 'Soutien Omni' directement sur votre profil",
-        type: OptionType.BOOLEAN,
-        default: true
+    badgePicker: {
+        type: OptionType.COMPONENT,
+        component: BadgePicker
+    },
+    badges: {
+        type: OptionType.CUSTOM,
+        default: ""
     },
     enableProfileGlow: {
         displayName: "Aura Néon animée (Omni FX)",
@@ -484,7 +568,6 @@ function getWordBoundary(origStr: string, offset: number) {
 }
 
 function CannotEmbedNoticeModal({ modalProps, resolve }: { modalProps: RenderModalProps; resolve: (value: boolean) => void; }) {
-    const s = settings.use(["disableEmbedPermissionCheck"]);
     return (
         <ConfirmModal
             {...modalProps}
@@ -494,10 +577,6 @@ function CannotEmbedNoticeModal({ modalProps, resolve }: { modalProps: RenderMod
             cancelText="Annuler"
             onConfirm={() => resolve(true)}
             onCloseCallback={() => setImmediate(() => resolve(false))}
-            checkboxProps={{
-                checked: s.disableEmbedPermissionCheck === true,
-                onChange: checked => s.disableEmbedPermissionCheck = checked
-            }}
         />
     );
 }
@@ -1084,7 +1163,7 @@ export default definePlugin({
     },
 
     // Discord envoie lui-même les fichiers de attachmentsToUpload avec le message, le texte de la barre est donc bien vidé
-    async moveLinksToAttachments(channelId: string, messageObj: { content: string; }, options: object, links: { text: string; url: string; name: string; }[]) {
+    async moveLinksToAttachments(channelId: string, messageObj: { content: string; }, options: object, links: { url: string; name: string; }[]) {
         const files = await Promise.all(links.map(async ({ url, name }) => {
             const res = await fetch(url);
             if (!res.ok) throw new Error(`${url} : HTTP ${res.status}`);
@@ -1095,7 +1174,7 @@ export default definePlugin({
         Object.assign(options, {
             attachmentsToUpload: files.map(file => new CloudUpload({ file, isThumbnail: false, platform: CloudUploadPlatform.WEB }, channelId))
         });
-        for (const { text } of links) messageObj.content = messageObj.content.replace(text, "");
+        for (const { url } of links) messageObj.content = messageObj.content.replace(url, "");
         messageObj.content = messageObj.content.trim();
     },
 
@@ -1165,7 +1244,10 @@ export default definePlugin({
             showToast({ text: "FakeNitro a été désactivé (doublon d'OmniFakeNitro). Redémarre Discord.", variant: "critical" });
         }
 
+        startOnline();
+
         // Omni VIP Badge & Aura Neon
+        addProfileBadge(chosenBadges); // avant le badge Omni, qui passe alors en premier
         addProfileBadge(omniBadge);
         applyNeonColor();
         if (s.enableProfileGlow) {
@@ -1205,7 +1287,8 @@ export default definePlugin({
                     profile.getBannerURL = () => bannerUrl;
                     profile.getPreviewBanner = () => bannerUrl;
                 }
-                if (isMe(userId)) profile.themeColors ??= [0xa855f7, 0x1e1b4b];
+                // FakeProfileThemes croirait que ce sont de vraies couleurs Nitro et cacherait celles choisies
+                if (isMe(userId) && !isPluginEnabled("FakeProfileThemes")) profile.themeColors ??= [0xa855f7, 0x1e1b4b];
                 return profile;
             };
         }
@@ -1218,11 +1301,10 @@ export default definePlugin({
             const { guildId } = this;
 
             let hasBypass = false;
-            const links: { text: string; url: string; name: string; }[] = [];
+            const links: { url: string; name: string; }[] = [];
             const makeLink = (url: URL | string, name: string) => {
-                const text = s.useHyperLinks ? `[${s.hyperLinkText.replaceAll("{{NAME}}", name)}](${url})` : `${url}`;
-                links.push({ text, url: `${url}`, name });
-                return text;
+                links.push({ url: `${url}`, name });
+                return `${url}`;
             };
 
             stickerBypass: {
@@ -1303,7 +1385,7 @@ export default definePlugin({
                     const emojiSize = s.emojiSize ?? DEFAULT_EMOJI_SIZE;
                     const ext = animated ? "gif" : "webp";
                     const url = `https://cdn.discordapp.com/emojis/${emojiId}.${ext}?size=${emojiSize}&quality=lossless`;
-                    return `${makeLink(url, emojiName)}${s.useHyperLinks ? "" : " "}`;
+                    return `${makeLink(url, emojiName)} `;
                 }));
 
                 // Remplacement universel de tout code :nom_emoji: laissé en texte brut (hors code, hors \échappés)
@@ -1314,7 +1396,7 @@ export default definePlugin({
                         const ext = found.animated ? "gif" : "webp";
                         const emojiSize = s.emojiSize ?? DEFAULT_EMOJI_SIZE;
                         const url = `https://cdn.discordapp.com/emojis/${found.id}.${ext}?size=${emojiSize}&quality=lossless`;
-                        return `${makeLink(url, found.name)}${s.useHyperLinks ? "" : " "}`;
+                        return `${makeLink(url, found.name)} `;
                     }
                     return match;
                 }));
@@ -1331,7 +1413,7 @@ export default definePlugin({
                 }
             }
 
-            if (hasBypass && !s.disableEmbedPermissionCheck && !hasEmbedPerms(channelId)) {
+            if (hasBypass && !hasEmbedPerms(channelId)) {
                 if (!await showCannotEmbedNotice()) {
                     return { cancel: true };
                 }
@@ -1359,12 +1441,10 @@ export default definePlugin({
                 url.searchParams.set("name", emoji.name);
                 url.searchParams.set("lossless", "true");
 
-                const linkText = s.hyperLinkText.replaceAll("{{NAME}}", emoji.name);
-
-                return `${getWordBoundary(origStr, offset - 1)}${s.useHyperLinks ? `[${linkText}](${url})` : url}${getWordBoundary(origStr, offset + emojiStr.length)}`;
+                return `${getWordBoundary(origStr, offset - 1)}${url}${getWordBoundary(origStr, offset + emojiStr.length)}`;
             });
 
-            if (hasBypass && !s.disableEmbedPermissionCheck && !hasEmbedPerms(channelId)) {
+            if (hasBypass && !hasEmbedPerms(channelId)) {
                 if (!await showCannotEmbedNotice()) {
                     return { cancel: true };
                 }
@@ -1375,6 +1455,8 @@ export default definePlugin({
     },
 
     stop() {
+        stopOnline();
+        removeProfileBadge(chosenBadges);
         removeProfileBadge(omniBadge);
         disableStyle(neonStyle);
         neonColorStyle.remove();
